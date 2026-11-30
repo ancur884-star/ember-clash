@@ -77,6 +77,7 @@ export function startAttack(f, name) {
   const move = MOVES[name];
   if (!move) return false;
   if (name === 'special' && f.meter < 50) return false;
+  if (name === 'super' && f.meter < FIGHTER.maxMeter) return false;
   if (name === 'airKick' && f.onGround) return false;
   if (name !== 'airKick' && !f.onGround) return false;
   f.attack = name;
@@ -85,6 +86,7 @@ export function startAttack(f, name) {
   f.state = ST_ATTACK;
   f.stateTime = 0;
   if (name === 'special') f.meter -= 50;
+  if (name === 'super') f.meter = 0;
   return true;
 }
 
@@ -106,9 +108,9 @@ export function attackBox(f) {
   if (f.state !== ST_ATTACK || !f.attack) return null;
   const move = MOVES[f.attack];
   if (f.attackFrame < move.startup || f.attackFrame >= move.startup + move.active) return null;
-  if (f.attack === 'special') return null;
+  if (f.attack === 'special' || f.attack === 'super') return null;
   const front = f.x + f.facing * (FIGHTER.width / 2);
-  const reach = move.reach;
+  const reach = move.reach * f.def.reach;
   if (f.attack === 'airKick') {
     return { x: Math.min(front, front + f.facing * reach), y: f.y - 70, w: reach, h: 70, move: f.attack };
   }
@@ -229,14 +231,17 @@ export function updateFighter(f, input, opponent, events) {
       if (dir !== 0) {
         f.state = ST_WALK;
         f.walkPhase += 0.22;
-        f.x += dir * FIGHTER.walkSpeed / 60;
+        f.x += dir * FIGHTER.walkSpeed * f.def.speed / 60;
       } else {
         f.state = ST_IDLE;
       }
       if (f.buffer) {
         const move = f.buffer;
         f.buffer = null;
-        if (startAttack(f, move) && move === 'special') events.push({ type: 'special', fighter: f });
+        // The special key at a full meter fires the super instead: one key,
+        // one clear rule, and the biggest moment in the match.
+        const actual = move === 'special' && f.meter >= FIGHTER.maxMeter ? 'super' : move;
+        if (startAttack(f, actual)) events.push({ type: actual, fighter: f });
       }
     }
   } else {
@@ -244,7 +249,7 @@ export function updateFighter(f, input, opponent, events) {
     let dir = 0;
     if (input.left) dir -= 1;
     if (input.right) dir += 1;
-    f.x += dir * FIGHTER.walkSpeed * 0.55 / 60;
+    f.x += dir * FIGHTER.walkSpeed * f.def.speed * 0.55 / 60;
     if (f.buffer === 'kick' || f.buffer === 'jab') {
       f.buffer = null;
       startAttack(f, 'airKick');

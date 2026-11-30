@@ -6,13 +6,13 @@
 // ?seed=N fixes the random pattern. ?shot=title|fight|ko|winner (with &seed=N)
 // stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
-import { STEP } from './config.js';
+import { FIGHTERS, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, resetMatch, stepWorld, PHASE_FIGHT, PHASE_MATCH_END } from './world.js';
+import { assignFighters, createWorld, pickArena, resetMatch, stepWorld, PHASE_FIGHT, PHASE_MATCH_END } from './world.js';
 import { createAI } from './ai.js';
 import { createAudio } from './audio.js';
 import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_FIGHT, SCREEN_MATCH_END, SCREEN_PAUSED, SCREEN_TITLE, matchEndButtons, titleButtons } from './render.js';
+import { createRenderer, SCREEN_FIGHT, SCREEN_MATCH_END, SCREEN_PAUSED, SCREEN_SELECT, SCREEN_TITLE, matchEndButtons, selectButtons, titleButtons } from './render.js';
 import { stageShot } from './shots.js';
 
 /** The longest frame the loop catches up on; a longer stall is dropped, not replayed. */
@@ -61,6 +61,8 @@ function runGame() {
     get world() { return world; },
     get screen() { return screen; },
     get mode() { return mode; },
+    get select() { return world.select; },
+    get arena() { return world.arena; },
   };
   let accumulator = 0;
   let last = performance.now();
@@ -68,14 +70,37 @@ function runGame() {
   // the next step that actually simulates, so they are never eaten.
   const pending = { p1: emptyEdges(), p2: emptyEdges() };
   let pendingAge = 0;
+  // Frames since both players locked in on the select screen; the match
+  // starts on its own a beat later.
+  let selectBeat = 0;
+  // Held keys last frame, for edge-detecting the select-screen cycling.
+  let prevKeys = { p1Left: false, p1Right: false, p2Left: false, p2Right: false };
 
   function announce(message) {
     status.textContent = message;
   }
 
+  /** Open the character-select screen for the chosen mode. */
+  function toSelect() {
+    world.select = { p1: 0, p2: 1, p1Locked: false, p2Locked: false };
+    if (mode === 'cpu') {
+      world.select.p2 = Math.floor(world.random() * FIGHTERS.length);
+      world.select.p2Locked = true;
+    }
+    selectBeat = 0;
+    screen = SCREEN_SELECT;
+    announce('Choose your fighter.');
+  }
+
   function startMatch() {
+    assignFighters(world, FIGHTERS[world.select.p1], FIGHTERS[world.select.p2]);
+    pickArena(world);
     world.mode = mode;
     resetMatch(world);
+    pending.p1 = emptyEdges();
+    pending.p2 = emptyEdges();
+    pendingAge = 0;
+    selectBeat = 0;
     screen = SCREEN_FIGHT;
     announce(mode === 'cpu' ? 'Fighting the CPU. First to 2 rounds.' : 'Two players. First to 2 rounds.');
   }
@@ -94,7 +119,20 @@ function runGame() {
           if (click.x >= b.x && click.x <= b.x + b.w && click.y >= b.y && click.y <= b.y + b.h) {
             if (b.id === 'mode2p') { mode = '2p'; world.mode = mode; }
             else if (b.id === 'modeCpu') { mode = 'cpu'; world.mode = mode; }
-            else if (b.id === 'start') startMatch();
+            else if (b.id === 'start') toSelect();
+          }
+        }
+      } else if (screen === SCREEN_SELECT) {
+        const sel = world.select;
+        for (const b of selectButtons()) {
+          if (click.x >= b.x && click.x <= b.x + b.w && click.y >= b.y && click.y <= b.y + b.h) {
+            if (b.id.startsWith('fighter-')) {
+              sel.p1 = b.index;
+              sel.p1Locked = true;
+              audio.play('select');
+            } else if (b.id === 'fight' && sel.p1Locked && sel.p2Locked) {
+              startMatch();
+            }
           }
         }
       } else if (screen === SCREEN_MATCH_END) {
@@ -115,7 +153,10 @@ function runGame() {
     }
     if (actions & ACTION_CONFIRM) {
       audio.unlock();
-      if (screen === SCREEN_TITLE) startMatch();
+      if (screen === SCREEN_TITLE) toSelect();
+      else if (screen === SCREEN_SELECT) {
+        if (world.select.p1Locked && world.select.p2Locked) startMatch();
+      }
       else if (screen === SCREEN_MATCH_END) startMatch();
       else if (screen === SCREEN_PAUSED) {
         screen = SCREEN_FIGHT;
@@ -139,10 +180,35 @@ function runGame() {
       else if (event.type === 'block') audio.play('block');
       else if (event.type === 'jump') audio.play('jump');
       else if (event.type === 'special') audio.play('special');
+      else if (event.type === 'super') audio.play('super');
       else if (event.type === 'ko') { audio.play('ko'); announce(`${world.roundWinner.def.name} wins the round by knockout.`); }
       else if (event.type === 'fight') audio.play('fight');
       else if (event.type === 'timeup') audio.play('timeup');
       else if (event.type === 'matchEnd') audio.play('matchEnd');
+    }
+  }
+
+  /** One frame of the character-select screen: cycle and lock in. */
+  function handleSelect(players) {
+    const sel = world.select;
+    const p1 = players.p1;
+    const p2 = players.p2;
+    if (!sel.p1Locked) {
+      if (p1.left && !prevKeys.p1Left) { sel.p1 = (sel.p1 + FIGHTERS.length - 1) % FIGHTERS.length; audio.play('select'); }
+      if (p1.right && !prevKeys.p1Right) { sel.p1 = (sel.p1 + 1) % FIGHTERS.length; audio.play('select'); }
+      if (p1.jab) { sel.p1Locked = true; audio.play('select'); }
+    }
+    if (mode === '2p' && !sel.p2Locked) {
+      if (p2.left && !prevKeys.p2Left) { sel.p2 = (sel.p2 + FIGHTERS.length - 1) % FIGHTERS.length; audio.play('select'); }
+      if (p2.right && !prevKeys.p2Right) { sel.p2 = (sel.p2 + 1) % FIGHTERS.length; audio.play('select'); }
+      if (p2.jab) { sel.p2Locked = true; audio.play('select'); }
+    }
+    prevKeys = { p1Left: p1.left, p1Right: p1.right, p2Left: p2.left, p2Right: p2.right };
+    if (sel.p1Locked && sel.p2Locked) {
+      selectBeat += 1;
+      if (selectBeat > 45) startMatch();
+    } else {
+      selectBeat = 0;
     }
   }
 
@@ -168,7 +234,11 @@ function runGame() {
     mergeEdges(pending.p2, players.p2);
     pendingAge = 0;
 
-    if (screen === SCREEN_FIGHT || screen === SCREEN_TITLE) {
+    if (screen === SCREEN_SELECT) {
+      accumulator = 0;
+      world.time += 1;
+      handleSelect(players);
+    } else if (screen === SCREEN_FIGHT || screen === SCREEN_TITLE) {
       while (accumulator >= STEP) {
         accumulator -= STEP;
         if (screen === SCREEN_TITLE) {

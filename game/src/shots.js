@@ -3,10 +3,10 @@
 // trade blows, throw a special), so the frame is what a short match really
 // looks like — and the same seed always gives the same frame.
 
-import { STEP } from './config.js';
+import { ARENAS, STEP } from './config.js';
 import { createAI } from './ai.js';
 import { stepWorld, PHASE_FIGHT, PHASE_MATCH_END, PHASE_ROUND_END } from './world.js';
-import { SCREEN_FIGHT, SCREEN_MATCH_END, SCREEN_TITLE } from './render.js';
+import { SCREEN_FIGHT, SCREEN_MATCH_END, SCREEN_SELECT, SCREEN_TITLE } from './render.js';
 
 const IDLE = { left: false, right: false, jump: false, block: false, jab: false, kick: false, heavy: false, special: false };
 
@@ -48,11 +48,18 @@ function throughRoundEnd(world) {
 
 /**
  * Stage the named scene and return the screen to draw over it.
- * title: the title screen. fight: mid-fight with a special in flight.
+ * title: the character-select screen (P1 on Sable, P2 on Kira, both locked).
+ * fight: mid-fight on the rain rooftop, a 3-hit combo up and a super in flight.
  * ko: the K.O. moment. winner: the match-end screen after two rounds.
  */
 export function stageShot(name, world) {
+  if (name === 'title') {
+    world.select = { p1: 2, p2: 0, p1Locked: true, p2Locked: true };
+    return { screen: SCREEN_SELECT };
+  }
   if (name === 'fight') {
+    // The rain rooftop for this shot: the new arena on show.
+    world.arena = ARENAS[1];
     throughIntro(world);
     const ai1 = createAI(world.random);
     const ai2 = createAI(world.random);
@@ -62,18 +69,37 @@ export function stageShot(name, world) {
       step(world, i1, i2);
       if (world.phase !== PHASE_FIGHT) break;
     }
-    // Guarantee a special in flight for the shot: open some distance first
-    // (a wave thrown point-blank hits at once and never shows), give Kira a
-    // full meter and let her throw it, then let the wave travel a few steps.
-    if (world.phase === PHASE_FIGHT && world.projectiles.length === 0) {
-      for (let i = 0; i < 35; i += 1) step(world, { ...IDLE, left: true }, IDLE);
+    if (world.phase === PHASE_ROUND_END) {
+      // The AIs ended the round early: play it out and start the next one.
+      throughRoundEnd(world);
+      throughIntro(world);
+    }
+    if (world.phase === PHASE_FIGHT) {
+      // Full health for a clean frame, then close the distance.
+      world.p1.health = 100;
+      world.p2.health = 100;
+      for (let i = 0; i < 60 && Math.abs(world.p2.x - world.p1.x) > 90; i += 1) {
+        const dir = world.p2.x > world.p1.x ? 'right' : 'left';
+        step(world, { ...IDLE, [dir]: true }, IDLE);
+      }
+      // Three quick jabs on a passive P2: the buffer re-fires each jab as
+      // soon as the last one recovers, inside the 60-frame combo window.
+      for (let i = 0; i < 90 && world.combo.p1.count < 3; i += 1) {
+        step(world, { ...IDLE, jab: true }, IDLE);
+      }
+      // Wait out the last jab's recovery (the loop exits the moment the
+      // hit lands, mid-attack), then step back so the super wave has room
+      // to travel: fired point-blank it hits at once and never shows.
+      for (let i = 0; i < 30 && world.p1.state === 'attack'; i += 1) step(world);
+      for (let i = 0; i < 25; i += 1) step(world, { ...IDLE, left: true }, IDLE);
+      // Full meter, then the super. Stop the moment the attack starts —
+      // waiting for the wave to exist lets it hit and vanish before the
+      // shot — then a few steps so it is mid-flight, flash still up.
       world.p1.meter = 100;
-      for (let i = 0; i < 40 && world.projectiles.length === 0; i += 1) {
+      for (let i = 0; i < 60 && world.p1.attack !== 'super'; i += 1) {
         step(world, { ...IDLE, special: true }, IDLE);
       }
-      // Let the wave travel while both fighters hold still, so it is
-      // mid-flight and visible in the frame.
-      for (let i = 0; i < 8; i += 1) step(world);
+      for (let i = 0; i < 3; i += 1) step(world);
     }
     return { screen: SCREEN_FIGHT };
   }

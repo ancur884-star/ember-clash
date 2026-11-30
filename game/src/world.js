@@ -2,7 +2,7 @@
 // and the KO slow-mo. The world owns both fighters and advances them one fixed
 // step at a time; the renderer only paints what is here.
 
-import { FIELD, FIGHTERS, FIGHTER, MOVES, PROJECTILE, ROUNDS_TO_WIN, ROUND_TIME, STEP } from './config.js';
+import { ARENAS, FIELD, FIGHTERS, FIGHTER, MOVES, PROJECTILE, ROUNDS_TO_WIN, ROUND_TIME, STEP } from './config.js';
 import { createFighter, resetRound, separate, attackBox, bodyBox, isBlocking, updateFighter, ST_KO, ST_WIN } from './fighter.js';
 import { range } from './random.js';
 
@@ -36,10 +36,31 @@ export function createWorld(random, mode) {
     roundWinner: null,
     matchWinner: null,
     time: 0,
+    // The arena this match plays on (dusk rooftop or the night rain roof).
+    arena: ARENAS[0],
+    // Character select: each player's highlighted fighter and lock-in.
+    select: { p1: 0, p2: 1, p1Locked: false, p2Locked: false },
+    // Combo state per attacker: consecutive hits inside the window, and the
+    // best combo each side has reached this match (for the play-test).
+    combo: { p1: { count: 0, timer: 0 }, p2: { count: 0, timer: 0 } },
+    comboMax: { p1: 0, p2: 0 },
+    // Frames left on the super flash (the white-gold wash after a super).
+    superFlash: 0,
   };
   world.p1 = createFighter(FIGHTERS[0], 380, 1);
   world.p2 = createFighter(FIGHTERS[1], 900, -1);
   return world;
+}
+
+/** Swap in the fighters the players picked on the select screen. */
+export function assignFighters(world, def1, def2) {
+  world.p1 = createFighter(def1, 380, 1);
+  world.p2 = createFighter(def2, 900, -1);
+}
+
+/** Pick one of the two arenas at random for this match. */
+export function pickArena(world) {
+  world.arena = ARENAS[Math.floor(world.random() * ARENAS.length)];
 }
 
 /** Reset the whole match: round 1, no wins, fresh timer. */
@@ -64,6 +85,11 @@ export function startRound(world) {
   world.hitstop = 0;
   world.slowmo = 0;
   world.shake = 0;
+  world.superFlash = 0;
+  world.combo.p1.count = 0;
+  world.combo.p1.timer = 0;
+  world.combo.p2.count = 0;
+  world.combo.p2.timer = 0;
 }
 
 function boxesOverlap(a, b) {
@@ -98,13 +124,22 @@ function spawnNumber(world, x, y, text, color) {
   world.numbers.push({ x, y, vy: -90, life: 34, maxLife: 34, text, color });
 }
 
+/** How many steps a combo stays alive between hits (60 at 60 Hz: a full
+ * second, so a combo survives a step back or a super wind-up). */
+const COMBO_WINDOW = 60;
+
 /** Resolve one hit: block, damage, stun, knockback, meter, sparks, and the KO. */
-function applyHit(world, attacker, defender, move, isProjectile) {
-  const blocked = isBlocking(defender) && defender.onGround
+function applyHit(world, attacker, defender, move, isProjectile, attackerKey) {
+  const isSuper = move === MOVES.super;
+  // The super breaks guard: blocking does nothing against it.
+  const blocked = !isSuper && isBlocking(defender) && defender.onGround
     && Math.sign(defender.facing) === Math.sign(attacker.x - defender.x);
   const hx = defender.x + defender.facing * -20;
   const hy = defender.y - 120;
   if (blocked) {
+    // A blocked hit breaks the attacker's combo: the defender got away.
+    world.combo[attackerKey].count = 0;
+    world.combo[attackerKey].timer = 0;
     defender.health = Math.max(1, defender.health - FIGHTER.blockChip);
     defender.blockstun = 7;
     defender.vx = defender.facing * -140;
@@ -117,7 +152,13 @@ function applyHit(world, attacker, defender, move, isProjectile) {
     world.hitstop = Math.max(world.hitstop, 2);
     return;
   }
-  defender.health -= move.damage;
+  // Combo: consecutive hits inside the window, with +2 damage from 3 hits on.
+  const combo = world.combo[attackerKey];
+  combo.count += 1;
+  combo.timer = COMBO_WINDOW;
+  world.comboMax[attackerKey] = Math.max(world.comboMax[attackerKey], combo.count);
+  const damage = Math.round(move.damage * attacker.def.power) + (combo.count >= 3 ? 2 : 0);
+  defender.health -= damage;
   defender.hitstun = move.hitstun;
   defender.vx = defender.facing * -move.knockback;
   defender.meter = Math.min(FIGHTER.maxMeter, defender.meter + 5);
@@ -126,7 +167,7 @@ function applyHit(world, attacker, defender, move, isProjectile) {
   world.hitstop = Math.max(world.hitstop, move.hitstop);
   world.shake = Math.max(world.shake, move.damage >= 10 ? 7 : 3);
   spawnSparks(world, hx, hy, '#ffd166', move.damage >= 10 ? 14 : 9, 420);
-  spawnNumber(world, hx, hy - 20, String(move.damage), '#ffffff');
+  spawnNumber(world, hx, hy - 20, String(damage), '#ffffff');
   world.events.push({ type: move.damage >= 10 ? 'heavyHit' : 'hit' });
   if (defender.health <= 0) {
     defender.health = 0;
@@ -148,11 +189,11 @@ function applyHit(world, attacker, defender, move, isProjectile) {
 }
 
 function resolveAttacks(world) {
-  for (const [attacker, defender] of [[world.p1, world.p2], [world.p2, world.p1]]) {
+  for (const [key, attacker, defender] of [['p1', world.p1, world.p2], ['p2', world.p2, world.p1]]) {
     const box = attackBox(attacker);
     if (!box || attacker.attackHit) continue;
     if (boxesOverlap(box, bodyBox(defender))) {
-      applyHit(world, attacker, defender, MOVES[box.move], false);
+      applyHit(world, attacker, defender, MOVES[box.move], false, key);
     }
   }
 }
@@ -171,9 +212,12 @@ function updateProjectiles(world) {
       });
     }
     const target = p.owner === world.p1 ? world.p2 : world.p1;
-    const box = { x: p.x - PROJECTILE.width / 2, y: p.y - PROJECTILE.height / 2, w: PROJECTILE.width, h: PROJECTILE.height };
+    const key = p.owner === world.p1 ? 'p1' : 'p2';
+    const box = p.kind === 'super'
+      ? { x: p.x - 46, y: p.y - 30, w: 92, h: 60 }
+      : { x: p.x - PROJECTILE.width / 2, y: p.y - PROJECTILE.height / 2, w: PROJECTILE.width, h: PROJECTILE.height };
     if (boxesOverlap(box, bodyBox(target))) {
-      applyHit(world, p.owner, target, MOVES.special, true);
+      applyHit(world, p.owner, target, p.kind === 'super' ? MOVES.super : MOVES.special, true, key);
       world.projectiles.splice(i, 1);
       continue;
     }
@@ -262,21 +306,53 @@ export function stepWorld(world, inputs) {
     }
   }
 
+  // Combo windows age out, and the super flash fades.
+  for (const key of ['p1', 'p2']) {
+    const c = world.combo[key];
+    if (c.timer > 0) {
+      c.timer -= 1;
+      if (c.timer === 0) c.count = 0;
+    }
+  }
+  if (world.superFlash > 0) world.superFlash -= 1;
+
   const ev1 = [];
   const ev2 = [];
   updateFighter(world.p1, inputs.p1, world.p2, ev1);
   updateFighter(world.p2, inputs.p2, world.p1, ev2);
   separate(world.p1, world.p2);
   for (const e of [...ev1, ...ev2]) {
-    if (e.type === 'special') {
+    if (e.type === 'super') {
+      // The cinematic super: a giant wave, a screen flash, and slow-mo.
       const f = e.fighter;
       world.projectiles.push({
+        kind: 'super',
+        x: f.x + f.facing * 60,
+        y: f.y - 118,
+        vx: f.facing * 660,
+        owner: f,
+        life: 1.6,
+        color: f.def.glow,
+      });
+      world.superFlash = 30;
+      world.slowmo = Math.max(world.slowmo, 24);
+      world.shake = Math.max(world.shake, 10);
+      world.particles.push({
+        kind: 'ring', x: f.x + f.facing * 60, y: f.y - 118, vx: 0, vy: 0,
+        life: 22, maxLife: 22, color: f.def.glow, size: 8,
+      });
+      spawnSparks(world, f.x + f.facing * 60, f.y - 118, f.def.glow, 22, 520);
+      world.events.push({ type: 'super' });
+    } else if (e.type === 'special') {
+      const f = e.fighter;
+      world.projectiles.push({
+        kind: 'special',
         x: f.x + f.facing * 60,
         y: f.y - 118,
         vx: f.facing * PROJECTILE.speed,
         owner: f,
         life: PROJECTILE.life,
-        color: f.def.id === 'kira' ? '#ff8a3d' : '#38bdf8',
+        color: f.def.glow,
       });
       world.events.push({ type: 'special' });
     } else if (e.type === 'land') {

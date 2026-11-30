@@ -73,6 +73,12 @@ export function createAudio() {
       else if (name === 'block') { tone(900, 0.05, 'square', 0.15, 500); noise(0.04, 0.2, 4000); }
       else if (name === 'jump') { tone(300, 0.12, 'sine', 0.12, 620); }
       else if (name === 'special') { tone(220, 0.25, 'sawtooth', 0.25, 880); noise(0.2, 0.25, 3000); }
+      else if (name === 'super') {
+        tone(110, 0.5, 'sawtooth', 0.35, 1760);
+        noise(0.45, 0.5, 900);
+        setTimeout(() => { tone(55, 0.4, 'sine', 0.8, 28); noise(0.35, 0.7, 500); }, 180);
+      }
+      else if (name === 'select') { tone(740, 0.06, 'square', 0.15); }
       else if (name === 'ko') { noise(0.5, 0.8, 700); tone(70, 0.5, 'sine', 0.8, 30); }
       else if (name === 'fight') { tone(660, 0.1, 'square', 0.2); setTimeout(() => tone(880, 0.18, 'square', 0.25), 110); }
       else if (name === 'timeup') { tone(520, 0.15, 'square', 0.2); tone(392, 0.2, 'square', 0.2); }

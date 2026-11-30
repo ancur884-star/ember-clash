@@ -2,12 +2,13 @@
 // the HUD (health, timer, round pips, meter), banners, particles and the menus.
 // The canvas is a fixed 1280x720 logical area, scaled to the window.
 
-import { FIELD, FONT, PALETTE } from './config.js';
+import { ARENAS, FIELD, FIGHTERS, FONT, PALETTE } from './config.js';
 import { createRandom } from './random.js';
 import { PHASE_FIGHT, PHASE_INTRO, PHASE_MATCH_END, PHASE_ROUND_END, timerSeconds } from './world.js';
 import { ST_ATTACK, ST_BLOCK, ST_HIT, ST_JUMP, ST_KO, ST_WALK, ST_WIN } from './fighter.js';
 
 export const SCREEN_TITLE = 'title';
+export const SCREEN_SELECT = 'select';
 export const SCREEN_FIGHT = 'fight';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_MATCH_END = 'matchEnd';
@@ -26,6 +27,14 @@ export function matchEndButtons() {
     { id: 'rematch', x: 390, y: 520, w: 220, h: 56, label: 'REMATCH' },
     { id: 'menu', x: 670, y: 520, w: 220, h: 56, label: 'MENU' },
   ];
+}
+
+/** Character-select cards (one per fighter) and the FIGHT button. */
+export function selectButtons() {
+  const cards = FIGHTERS.map((f, i) => ({
+    id: `fighter-${f.id}`, x: 190 + i * 320, y: 150, w: 280, h: 360, label: f.name, index: i,
+  }));
+  return [...cards, { id: 'fight', x: 490, y: 540, w: 300, h: 64, label: 'FIGHT!' }];
 }
 
 export function createRenderer(canvas) {
@@ -111,15 +120,15 @@ export function createRenderer(canvas) {
     ctx.fillText(str, x, y);
   }
 
-  function drawStage(time, showEmblem = true) {
+  function drawStage(time, showEmblem = true, arena = ARENAS[0]) {
     const grad = ctx.createLinearGradient(0, 0, 0, FIELD.groundY);
-    grad.addColorStop(0, PALETTE.skyTop);
-    grad.addColorStop(0.55, PALETTE.skyMid);
-    grad.addColorStop(1, PALETTE.skyLow);
+    grad.addColorStop(0, arena.skyTop);
+    grad.addColorStop(0.55, arena.skyMid);
+    grad.addColorStop(1, arena.skyLow);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, FIELD.width, FIELD.groundY + 2);
     // Low sun and a pale moon.
-    ctx.fillStyle = PALETTE.sun;
+    ctx.fillStyle = arena.sun;
     ctx.globalAlpha = 0.9;
     ctx.beginPath();
     ctx.arc(640, 470, 64, 0, Math.PI * 2);
@@ -129,14 +138,14 @@ export function createRenderer(canvas) {
     ctx.arc(640, 470, 96, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.fillStyle = PALETTE.moon;
+    ctx.fillStyle = arena.moon;
     ctx.beginPath();
     ctx.arc(1080, 120, 26, 0, Math.PI * 2);
     ctx.fill();
     // Rooftop skylines, far then near.
-    ctx.fillStyle = PALETTE.skylineFar;
+    ctx.fillStyle = arena.skylineFar;
     for (const b of farBuildings) ctx.fillRect(b.x, FIELD.groundY - b.h - 60, b.w, b.h + 60);
-    ctx.fillStyle = PALETTE.skylineNear;
+    ctx.fillStyle = arena.skylineNear;
     for (const b of nearBuildings) {
       ctx.fillRect(b.x, FIELD.groundY - b.h, b.w, b.h);
       ctx.fillStyle = '#ffd166';
@@ -145,15 +154,15 @@ export function createRenderer(canvas) {
         if (((b.x * 7 + wy * 13) % 5) < 2) ctx.fillRect(b.x + 10, wy, 8, 10);
       }
       ctx.globalAlpha = 1;
-      ctx.fillStyle = PALETTE.skylineNear;
+      ctx.fillStyle = arena.skylineNear;
     }
     // The arena floor: stone slabs and a centre emblem.
     const floorGrad = ctx.createLinearGradient(0, FIELD.groundY, 0, FIELD.height);
-    floorGrad.addColorStop(0, PALETTE.floorTop);
-    floorGrad.addColorStop(1, PALETTE.floor);
+    floorGrad.addColorStop(0, arena.floorTop);
+    floorGrad.addColorStop(1, arena.floor);
     ctx.fillStyle = floorGrad;
     ctx.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
-    ctx.strokeStyle = PALETTE.floorLine;
+    ctx.strokeStyle = arena.floorLine;
     ctx.lineWidth = 2;
     for (let x = 0; x <= FIELD.width; x += 128) {
       ctx.beginPath();
@@ -199,6 +208,20 @@ export function createRenderer(canvas) {
       ctx.quadraticCurveTo(bx - 7, FIELD.groundY - 42 + flick, bx, FIELD.groundY - 48 + flick);
       ctx.quadraticCurveTo(bx + 7, FIELD.groundY - 42 + flick, bx + 6, FIELD.groundY - 24);
       ctx.fill();
+    }
+    // Night rain: diagonal streaks that fall forever, seeded by index so
+    // the pattern is the same every frame of the same match.
+    if (arena.rain) {
+      ctx.strokeStyle = 'rgba(174, 194, 255, 0.35)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 70; i += 1) {
+        const rx = ((i * 197 + time * 14) % 1360) - 40;
+        const ry = ((i * 89 + time * 26) % 780) - 30;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 10, ry + 26);
+        ctx.stroke();
+      }
     }
   }
 
@@ -285,7 +308,7 @@ export function createRenderer(canvas) {
       limb(shoulderX, armY, shoulderX + fx * 26, armY - 52, 12, def.main);
       limb(shoulderX, armY, shoulderX + fx * 34, armY - 44, 12, def.dark);
       limb(shoulderX + fx * 26, armY - 52, shoulderX + fx * 48, armY - 30, 10, def.glow);
-    } else if (f.state === ST_ATTACK && f.attack === 'special') {
+    } else if (f.state === ST_ATTACK && (f.attack === 'special' || f.attack === 'super')) {
       // Both palms forward, the energy gathering between them.
       limb(shoulderX, armY, shoulderX + fx * 52, armY - 2, 11, def.main);
       limb(shoulderX, armY, shoulderX + fx * 52, armY + 10, 11, def.dark);
@@ -330,6 +353,18 @@ export function createRenderer(canvas) {
       ctx.quadraticCurveTo(headX - 16, headY + bob - 34, headX, headY + bob - 40);
       ctx.quadraticCurveTo(headX + 14, headY + bob - 30, headX + 10, headY + bob - 10);
       ctx.fill();
+    } else if (def.crest === 'moon') {
+      // A crescent moon, drawn as a glowing arc above the head.
+      ctx.strokeStyle = def.glow;
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(headX, headY + bob - 24, 11, Math.PI * 0.15, Math.PI * 1.25);
+      ctx.stroke();
+      ctx.fillStyle = def.glow;
+      ctx.beginPath();
+      ctx.arc(headX - 13, headY + bob - 12, 3, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       ctx.strokeStyle = def.glow;
       ctx.lineWidth = 6;
@@ -349,6 +384,34 @@ export function createRenderer(canvas) {
   }
 
   function drawProjectile(p) {
+    if (p.kind === 'super') {
+      // The super wave: a huge burning orb with a shockwave ring.
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x - Math.sign(p.vx) * 30, p.y, 58, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 40, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x - 8, p.y - 8, 8, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
     ctx.globalAlpha = 0.35;
     ctx.fillStyle = p.color;
     ctx.beginPath();
@@ -438,20 +501,27 @@ export function createRenderer(canvas) {
       if (chip[key] > shown[key]) chip[key] = Math.max(shown[key], chip[key] - 0.25);
       else chip[key] = shown[key];
     }
-    healthBar(40, 28, 470, false, shown.p1, chip.p1, PALETTE.healthKira);
-    healthBar(770, 28, 470, true, shown.p2, chip.p2, PALETTE.healthBram);
+    healthBar(40, 28, 470, false, shown.p1, chip.p1, w.p1.def.main);
+    healthBar(770, 28, 470, true, shown.p2, chip.p2, w.p2.def.main);
     text(w.p1.def.name, 44, 74, 22, PALETTE.text, 'left');
     text(w.p2.def.name, 1236, 74, 22, PALETTE.text, 'right');
     // Round pips under each name.
     for (let i = 0; i < 2; i += 1) {
-      ctx.fillStyle = i < w.p1.roundWins ? PALETTE.healthKira : '#3a2c4e';
+      ctx.fillStyle = i < w.p1.roundWins ? w.p1.def.main : '#3a2c4e';
       ctx.beginPath();
       ctx.arc(56 + i * 26, 96, 8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = i < w.p2.roundWins ? PALETTE.healthBram : '#3a2c4e';
+      ctx.fillStyle = i < w.p2.roundWins ? w.p2.def.main : '#3a2c4e';
       ctx.beginPath();
       ctx.arc(1224 - i * 26, 96, 8, 0, Math.PI * 2);
       ctx.fill();
+    }
+    // Combo counters: big, in the attacker's colour, once two hits land.
+    for (const [key, f, cx] of [['p1', w.p1, 210], ['p2', w.p2, 1070]]) {
+      const c = world.combo[key];
+      if (c.count >= 2) {
+        outlinedText(`${c.count} HITS`, cx, 150, c.count >= 5 ? 36 : 30, f.def.glow);
+      }
     }
     // Timer in its ring.
     ctx.fillStyle = PALETTE.panel;
@@ -470,20 +540,26 @@ export function createRenderer(canvas) {
       ctx.fillStyle = PALETTE.healthBack;
       rr(bx, 676, 260, 12, 6);
       ctx.fill();
-      ctx.fillStyle = PALETTE.meter;
+      const superReady = f.meter >= 100;
+      const ready = f.meter >= 50;
+      ctx.fillStyle = superReady ? '#fff3b0' : PALETTE.meter;
       const mw = (f.meter / 100) * 260;
       if (key === 'p2') ctx.fillRect(bx + 260 - mw, 676, mw, 12);
       else ctx.fillRect(bx, 676, mw, 12);
-      const ready = f.meter >= 50;
-      text(ready ? 'SPECIAL READY' : 'METER', key === 'p1' ? 44 : 1236, 660, 13, ready ? PALETTE.meter : PALETTE.muted, key === 'p1' ? 'left' : 'right');
+      const label = superReady
+        ? `SUPER READY (${key === 'p1' ? 'T' : 'U'})`
+        : ready ? 'SPECIAL READY' : 'METER';
+      text(label, key === 'p1' ? 44 : 1236, 660, 13, superReady ? '#ffe066' : ready ? PALETTE.meter : PALETTE.muted, key === 'p1' ? 'left' : 'right');
     }
     text(mode === 'cpu' ? 'VS CPU' : '2 PLAYERS', 640, 690, 13, PALETTE.muted);
   }
 
   function drawBanners(world) {
     if (world.phase === PHASE_INTRO) {
-      if (world.phaseTime < 46) {
-        outlinedText(`ROUND ${world.round}`, 640, 300, 64, PALETTE.text);
+      if (world.phaseTime < 50) {
+        outlinedText(`ROUND ${world.round}`, 640, 260, 64, PALETTE.text);
+        text(`${world.p1.def.name}  vs  ${world.p2.def.name}`, 640, 330, 30, PALETTE.text);
+        text(`${world.p1.def.title}  ·  ${world.p2.def.title}`, 640, 368, 18, PALETTE.muted);
       } else {
         outlinedText('FIGHT!', 640, 300, 84, PALETTE.spark);
       }
@@ -493,6 +569,12 @@ export function createRenderer(canvas) {
       if (ko) outlinedText('K.O.!', 640, 280, 110, PALETTE.ko);
       else outlinedText('TIME UP', 640, 280, 84, PALETTE.text);
       if (winner) text(`${winner.def.name} TAKES THE ROUND`, 640, 380, 26, PALETTE.text);
+    }
+    // The super flash: a white-gold wash and a huge SUPER! callout.
+    if (world.superFlash > 0) {
+      ctx.fillStyle = `rgba(255, 240, 180, ${(world.superFlash / 30) * 0.28})`;
+      ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+      outlinedText('SUPER!', 640, 300, 96, '#ffe066');
     }
   }
 
@@ -507,6 +589,79 @@ export function createRenderer(canvas) {
     text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, 22, PALETTE.text);
   }
 
+  function drawSelect(world, mode) {
+    // No centre emblem here either: it sits behind the P1/P2 hint lines.
+    drawStage(world.time, false, world.arena);
+    const sel = world.select;
+    outlinedText('CHOOSE YOUR FIGHTER', 640, 88, 52, '#ffb347', '#1d1530');
+    const cards = selectButtons().filter((b) => b.id.startsWith('fighter-'));
+    for (const card of cards) {
+      const def = FIGHTERS[card.index];
+      const isP1 = sel.p1 === card.index;
+      const isP2 = sel.p2 === card.index;
+      // Card panel; the border lights up in the fighter's colour when picked.
+      ctx.fillStyle = PALETTE.panel;
+      rr(card.x, card.y, card.w, card.h, 12);
+      ctx.fill();
+      ctx.strokeStyle = isP1 || isP2 ? def.main : PALETTE.panelEdge;
+      ctx.lineWidth = isP1 || isP2 ? 4 : 2;
+      rr(card.x, card.y, card.w, card.h, 12);
+      ctx.stroke();
+      // The fighter poses inside the card.
+      const fake = {
+        def, x: card.x + 140, y: 350, facing: 1, state: 'idle',
+        walkPhase: 0, attack: null,
+      };
+      drawFighter(fake, world.time);
+      text(def.name, card.x + 140, 392, 26, def.main);
+      text(def.title, card.x + 140, 420, 15, PALETTE.muted);
+      // Stat bars: speed, power, reach out of 1.25.
+      const stats = [['SPD', def.speed], ['PWR', def.power], ['RNG', def.reach]];
+      stats.forEach(([label, value], i) => {
+        const y = 440 + i * 18;
+        text(label, card.x + 18, y + 4, 12, PALETTE.muted, 'left');
+        ctx.fillStyle = '#3a2c4e';
+        rr(card.x + 62, y, 200, 8, 4);
+        ctx.fill();
+        ctx.fillStyle = def.main;
+        const bw = Math.min(1, value / 1.25) * 200;
+        if (bw > 0) {
+          rr(card.x + 62, y, bw, 8, 4);
+          ctx.fill();
+        }
+      });
+      text(def.blurb, card.x + 140, 500, 12, PALETTE.muted);
+      // P1 / P2 tags above the card; LOCKED once the pick is confirmed.
+      if (isP1) {
+        ctx.fillStyle = '#e5484d';
+        rr(card.x + 8, card.y - 34, sel.p1Locked ? 118 : 44, 24, 6);
+        ctx.fill();
+        text(sel.p1Locked ? 'P1 LOCKED' : 'P1', card.x + 8 + (sel.p1Locked ? 59 : 22), card.y - 21, 14, '#ffffff', 'center');
+      }
+      if (isP2) {
+        const w2 = sel.p2Locked ? 118 : 44;
+        ctx.fillStyle = '#2dd4bf';
+        rr(card.x + card.w - 8 - w2, card.y - 34, w2, 24, 6);
+        ctx.fill();
+        text(sel.p2Locked ? 'P2 LOCKED' : 'P2', card.x + card.w - 8 - w2 / 2, card.y - 21, 14, '#ffffff', 'center');
+      }
+    }
+    // The FIGHT button: live only once both players have locked in.
+    const bothLocked = sel.p1Locked && sel.p2Locked;
+    const fb = selectButtons().find((b) => b.id === 'fight');
+    ctx.fillStyle = bothLocked ? '#6b4f8f' : '#2a2140';
+    rr(fb.x, fb.y, fb.w, fb.h, 10);
+    ctx.fill();
+    ctx.strokeStyle = bothLocked ? PALETTE.spark : PALETTE.panelEdge;
+    ctx.lineWidth = 3;
+    rr(fb.x, fb.y, fb.w, fb.h, 10);
+    ctx.stroke();
+    text(bothLocked ? 'FIGHT!' : 'LOCK IN BOTH', fb.x + fb.w / 2, fb.y + fb.h / 2 + 1, 22, bothLocked ? PALETTE.text : PALETTE.muted);
+    text('P1: A/D pick · F lock in', 640, 630, 15, PALETTE.muted);
+    text(mode === 'cpu' ? 'P2: CPU picks at random' : 'P2: ←/→ pick · J lock in', 640, 654, 15, PALETTE.muted);
+    text('Arena is picked at random: DUSK or RAIN rooftop.  Full meter + T: SUPER!', 640, 682, 14, PALETTE.muted);
+  }
+
   function drawTitle(world, mode) {
     // No centre emblem here: it sits behind the P1/P2 control-hint lines
     // and washes out their middles.
@@ -519,15 +674,15 @@ export function createRenderer(canvas) {
     // Logo.
     outlinedText('EMBER CLASH', 640, 150, 92, '#ffb347', '#1d1530');
     text('A TWO-PLAYER FIGHTING GAME', 640, 215, 20, PALETTE.muted);
-    text('KIRA — Ember Knight', 240, 380, 20, PALETTE.kiraGlow);
-    text('BRAM — Storm Brawler', 1040, 380, 20, PALETTE.bramGlow);
-    text('First to 2 rounds takes the match. Specials cost half a meter.', 640, 445, 17, PALETTE.text);
+    text(`${world.p1.def.name} — ${world.p1.def.title}`, 240, 380, 20, world.p1.def.glow);
+    text(`${world.p2.def.name} — ${world.p2.def.title}`, 1040, 380, 20, world.p2.def.glow);
+    text('First to 2 rounds takes the match. Special: half a meter. Full meter + T: SUPER!', 640, 445, 17, PALETTE.text);
     for (const b of titleButtons()) {
       button(b, (b.id === 'mode2p' && mode === '2p') || (b.id === 'modeCpu' && mode === 'cpu'));
     }
     text('P1  A/D move · W jump · S block · F jab · G kick · H heavy · T special', 640, 640, 15, PALETTE.muted);
     text('P2  ←/→ move · ↑ jump · ↓ block · J jab · K kick · L heavy · U special', 640, 664, 15, PALETTE.muted);
-    text('Click START, or press Enter.  P pauses.  M mutes.', 640, 692, 14, PALETTE.muted);
+    text('Click START, or press Enter — then pick your fighter.', 640, 692, 14, PALETTE.muted);
   }
 
   function drawMatchEnd(world) {
@@ -557,7 +712,11 @@ export function createRenderer(canvas) {
         drawTitle(world, mode);
         return;
       }
-      drawStage(world.time);
+      if (screen === SCREEN_SELECT) {
+        drawSelect(world, mode);
+        return;
+      }
+      drawStage(world.time, true, world.arena);
       for (const p of world.projectiles) drawProjectile(p);
       // The loser is drawn first so the winner stands in front.
       const order = world.p2.state === ST_KO ? [world.p2, world.p1] : [world.p1, world.p2];

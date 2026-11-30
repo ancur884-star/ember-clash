@@ -46,7 +46,10 @@ export function createAI(random) {
         // Out of range: close in, sometimes with a jump-in.
         plan[toward] = true;
         if (random() < 0.12) plan.jump = true;
-        if (me.meter >= 50 && random() < 0.25) plan.special = true;
+        // A full meter is a super: the CPU fires it more eagerly than a
+        // regular special, and the fighter upgrades the key on its own.
+        if (me.meter >= 100 && random() < 0.4) plan.special = true;
+        else if (me.meter >= 50 && random() < 0.25) plan.special = true;
       } else if (dist > 130) {
         // Kick range: step in or throw a kick.
         if (random() < 0.55) plan.kick = true;
